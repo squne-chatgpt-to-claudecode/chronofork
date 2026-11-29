@@ -60,12 +60,13 @@ type Obj = Record<string, unknown>
 const isObj = (value: unknown): value is Obj => value !== null && typeof value === 'object' && !Array.isArray(value)
 const num = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 
-/** DEC-197 の記録値の表示語。SIM の状態名をそのまま区別し、不足と不明を混ぜない。 */
-const continuityStatus: Readonly<Record<string, string>> = {
-  SATISFIED: '記録上、存命の直系がいる',
-  RECORDED_SHORTFALL: '記録上の不足（存命の直系が記録にない）',
+/** DEC-197 の記録値の表示語。SIM の状態名をそのまま区別し、不足と不明を混ぜない。
+ * 判定は軸（家門・法的王朝）ごとに「本人と同じ所属を持つ存命の直系子孫」の有無であり、別所属の存命子孫は数えない。 */
+const continuityStatus = (status: string, label: string): string => ({
+  SATISFIED: `記録上、この${label}に属する存命の直系子孫がいる`,
+  RECORDED_SHORTFALL: `記録上の不足（この${label}に属する存命の直系子孫が確認できない）`,
   UNKNOWN: '記録からは不明（不足とは扱わない）',
-}
+} as Readonly<Record<string, string>>)[status] ?? status
 const eligibilityText: Readonly<Record<string, string>> = {
   NOT_LIVING: '存命でないため対象外', NOT_ADULT: '成年前のため対象外',
   ACTIVE_MARRIAGE: '既婚のため対象外', NO_ACTIVE_HEREDITARY_TITLE: '世襲の称号を保持していないため対象外',
@@ -81,7 +82,7 @@ function ContinuityParties({ evidence, nameOf, houseOf, dynastyOf }: Readonly<{ 
   const axis = (label: string, basis: unknown, nameOfId: (id: string) => string | undefined) => {
     if (!isObj(basis)) return null
     const own = typeof basis.ownId === 'string' ? nameOfId(basis.ownId) ?? '名称未確認' : '所属が記録にない'
-    return <>{label}（{own}）：{typeof basis.status === 'string' ? continuityStatus[basis.status] ?? basis.status : '記録なし'}。</>
+    return <>{label}（{own}）：{typeof basis.status === 'string' ? continuityStatus(basis.status, label) : '記録なし'}。</>
   }
   return <section aria-label="家系存続の記録" data-testid="continuity-evidence">
     <p>家系存続の記録（家門と法的王朝は別々に判定。法的な後継資格や断絶の判定ではありません）

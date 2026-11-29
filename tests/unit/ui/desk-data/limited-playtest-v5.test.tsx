@@ -2,15 +2,17 @@
 // Issue #211: v5 実験入口の構成境界。100年の実計算は limited-v5-known-history-long.test.ts（オプトイン）と実ブラウザ受入で行う。
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createMultiHouseDemandWorld, multiHouseDemandRunConfigIdentity, multiHouseLineageRunConfigDigest,
+import { createExperimentalWorld, createMultiHouseDemandWorld, multiHouseDemandRunConfigIdentity, multiHouseLineageRunConfigDigest,
   multiHouseLineageRunConfigIdentity } from '../../../../src/scenario/experimental/index.ts'
-import type { DecisionTrace } from '../../../../src/simulation/contracts/index.ts'
+import type { DecisionTrace, JsonValue, Person } from '../../../../src/simulation/contracts/index.ts'
+import { lineageContinuity } from '../../../../src/simulation/legal/lineage-continuity.ts'
 import { rngVersion } from '../../../../src/simulation/random.ts'
 import { EXPERIMENTAL_TUNING } from '../../../../src/simulation/tuning.ts'
 import { SingleA0Cache } from '../../../../src/ui/a0-cache.ts'
 import { playConfigDigest, playConfigId, playModifier, runPlayComparison, runPlayObservation, sliceA0Observation } from '../../../../src/ui/branch-play-source.ts'
 import type { PlayView } from '../../../../src/ui/branch-play-source.ts'
 import { RecordedNegotiation } from '../../../../src/ui/desk/documents/RelationshipEvidence.tsx'
+import { reasonSentence } from '../../../../src/ui/observation/reason-labels.ts'
 import { historyFromObservation, historyFromPlayView, matchesObservation, matchesPlayRequest, sameHistoryYearRef } from '../../../../src/ui/desk/data/history.ts'
 import { isCompleteLimitedA0, limitedPlayConfig, limitedSeed } from '../../../../src/ui/desk/data/limited-config.ts'
 import { createLimitedPlaytestSession, limitedComparisonInput, limitedObservationInput } from '../../../../src/ui/desk/data/limited-playtest.ts'
@@ -214,7 +216,7 @@ describe('B-005 交渉資料の家系存続記録（DEC-197）', () => {
     expect(evidence).toContain('家門と法的王朝は別々に判定')
     expect(evidence).toContain('試験値（CALIBRATION_ONLY）')
     expect(evidence).toContain('同意の基準値 15')
-    expect(evidence).toContain('甲：家門（ヴァルガス家）：記録上の不足')
+    expect(evidence).toContain('甲：家門（ヴァルガス家）：記録上の不足（この家門に属する存命の直系子孫が確認できない）')
     expect(evidence).toContain('法的王朝（ヴァルガス朝）：記録からは不明（不足とは扱わない）')
     expect(evidence).toContain('乙：成年前のため対象外')
     const option = screen.getByText(/案1/).textContent
@@ -223,6 +225,36 @@ describe('B-005 交渉資料の家系存続記録（DEC-197）', () => {
     expect(option).toContain('記録上の選択案')
     expect(screen.getByTestId('continuity-utility').textContent).toBe(
       '内訳：甲 基礎 37＋婚姻による存続 6＋所属の継続 12（不足の家門を子が継ぐ）・同意／乙 基礎 39＋婚姻による存続 6＋所属の継続 12（不足の王朝を子が継ぐ）・同意。')
+  })
+
+  it('別所属の存命の直系子孫がいても、その軸は「同じ所属の存命子孫が確認できない」と表示し、存命の直系がいないとは言わない', () => {
+    // SIM の実判定（DEC-197）：存命の直系子孫が別の家門に属する場合、家門の軸だけが不足になる。
+    const world = createExperimentalWorld()
+    const subject = world.persons.find(p => p.personId === 'person-exp-05')!
+    const otherHouse = world.houses.find(h => h.houseId !== subject.houseId)!
+    const child: Person = { ...subject, personId: 'recorded-child', name: '記録済み子孫', birthYear: 1248, alive: true,
+      houseId: otherHouse.houseId, motherId: subject.personId }
+    delete (child as { fatherId?: string }).fatherId
+    delete (child as { deathYear?: number }).deathYear
+    const party = lineageContinuity({ ...world, persons: [...world.persons, child] }, subject)
+    expect(party).toMatchObject({ eligibility: 'ELIGIBLE', house: { status: 'RECORDED_SHORTFALL' }, dynasty: { status: 'SATISFIED' } })
+    expect('records' in party && party.records).toEqual([expect.objectContaining({ personId: 'recorded-child', life: 'LIVING', verifiedPath: true })])
+    const inputs = { ...trace.candidates[0]!.inputs, continuityEvidence: { consentThreshold: 15, parties: [JSON.parse(JSON.stringify(party)) as JsonValue] } }
+    const label = (kind: 'house' | 'dynasty', id: string) => (kind === 'house' ? world.houses.find(h => h.houseId === id)?.name : world.legal.dynasties.find(d => d.dynastyId === id)?.name)
+    render(<RecordedNegotiation trace={{ ...trace, candidates: [{ ...trace.candidates[0]!, inputs }] }} nameOf={id => id === subject.personId ? '乙' : id}
+      houseOf={id => label('house', id)} dynastyOf={id => label('dynasty', id)} />)
+    const evidence = screen.getByTestId('continuity-evidence').textContent
+    expect(evidence).toContain('家門（')
+    expect(evidence).toContain('記録上の不足（この家門に属する存命の直系子孫が確認できない）')
+    expect(evidence).toContain('記録上、この法的王朝に属する存命の直系子孫がいる')
+    expect(evidence).not.toMatch(/存命の直系が記録にない|存命の直系子孫がいない/)
+  })
+
+  it('合意理由は、相互同意した案が複数あっても「唯一の案」とは言わず、選択の基準（低い方の同意値が最大）を示す', () => {
+    // SIM（nextgen-contract）の選択：相互同意案のうち min(両者の同意値) が最大の案が一つに定まれば ACCEPT。
+    const sentence = reasonSentence(['BOTH_PARTIES_ACCEPT_UNIQUE_CONTRACT'])
+    expect(sentence).not.toContain('唯一')
+    expect(sentence).toContain('同意値の低い方が最も高い案が一つに定まり')
   })
 
   it('家系存続の記録がない旧構成の Trace には何も補わない', () => {

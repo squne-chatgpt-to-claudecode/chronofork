@@ -83,11 +83,12 @@ function requestedPlayConfiguration(): PlayConfiguration | undefined {
   return typeof window !== 'undefined' && new URLSearchParams(window.location.search).get(PLAY_PARAM) === 'v5'
     ? 'LIMITED_PLAYTEST_V5' : undefined
 }
-/** 退出後の再読み込みで v5 に戻らないよう、入口指定だけを URL から外す（他の指定・履歴件数は変えない）。 */
+/** 退出後の再読み込みで v5 に戻らないよう、v5 の入口指定（play=v5）だけを URL から外す。
+ * v2 からの退出や v5 以外の play 値（通常入口として扱う）は従来どおり URL を変えない。 */
 function leavePlayEntry() {
   if (typeof window === 'undefined') return
   const url = new URL(window.location.href)
-  if (!url.searchParams.has(PLAY_PARAM)) return
+  if (url.searchParams.get(PLAY_PARAM) !== 'v5') return
   url.searchParams.delete(PLAY_PARAM)
   window.history.replaceState(window.history.state, '', url)
 }

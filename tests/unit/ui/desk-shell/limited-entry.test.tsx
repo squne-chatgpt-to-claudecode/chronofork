@@ -60,6 +60,10 @@ it('v5 は ?play=v5 からだけ開き、やり直しは v5 のまま、退出�
   render(<App />)
   expect(screen.getByTestId('obs-seed-input')).toHaveProperty('value', '20260101')
   expect(screen.getByTestId('experimental-banner').textContent).not.toContain('v5')
+  // v5 以外の play 値は通常入口。そこから v2 を開始して退出しても URL の指定は変えない。
+  click('限定試遊を開始')
+  click('限定試遊を退出して通常入口へ')
+  expect(window.location.search).toBe('?play=v9')
   cleanup()
 
   window.history.replaceState({}, '', '/?play=v5&lang=ja')
