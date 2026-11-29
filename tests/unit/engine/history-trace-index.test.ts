@@ -59,3 +59,136 @@ describe('buildTraces: 索引化は参照実装と同一', () => {
     expect(buildTraces(outcome, [{}] as unknown as EventLogEntry[], YEAR)).toEqual([])
   })
 })
+
+describe('cloneData: Object.entries スナップショットと複製不変条件', () => {
+  it('getter は再帰複製前に Object.entries 順で全評価される（R15 回帰・副作用・例外順）', () => {
+    const nested = { x: 1 }
+    const order: string[] = []
+    const src = {
+      get a() {
+        order.push('a')
+        return nested
+      },
+      get skipped() {
+        order.push('skipped')
+        return undefined
+      },
+      get b() {
+        order.push('b')
+        nested.x = 7
+        return 2
+      },
+    }
+    const cloned = cloneData(src)
+    expect(order).toEqual(['a', 'skipped', 'b'])
+    expect(Object.keys(cloned)).toEqual(['a', 'b'])
+    expect(cloned).toEqual({ a: { x: 7 }, b: 2 })
+    cloned.a.x = 99
+    expect(nested.x).toBe(7)
+
+    const throwOrder: string[] = []
+    const throwingSrc = {
+      a: () => 1,
+      get b() {
+        throwOrder.push('b')
+        throw new Error('getter boom')
+      },
+    }
+    expect(() => cloneData(throwingSrc)).toThrow('getter boom')
+    expect(throwOrder).toEqual(['b'])
+  })
+
+  it('own __proto__ データプロパティと null-prototype を正しく複製する', () => {
+    const protoPayload = { polluted: true }
+    const src: Record<string, unknown> = { a: 1 }
+    Object.defineProperty(src, '__proto__', {
+      value: protoPayload,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    })
+    src.b = 2
+    const cloned = cloneData(src)
+    expect(Object.getPrototypeOf(cloned)).toBe(Object.prototype)
+    expect(Object.keys(cloned)).toEqual(['a', '__proto__', 'b'])
+    const desc = Object.getOwnPropertyDescriptor(cloned, '__proto__')
+    expect(desc).toEqual({
+      value: { polluted: true },
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    })
+    expect(desc?.value).not.toBe(protoPayload)
+
+    const nullProto = Object.create(null) as Record<string, unknown>
+    nullProto.a = 1
+    nullProto.b = undefined
+    nullProto.c = [1, undefined, { d: 2 }]
+    const clonedNullProto = cloneData(nullProto)
+    expect(Object.getPrototypeOf(clonedNullProto)).toBe(Object.prototype)
+    expect(Object.keys(clonedNullProto)).toEqual(['a', 'c'])
+    expect(clonedNullProto).toEqual({ a: 1, c: [1, undefined, { d: 2 }] })
+    expect(clonedNullProto.c).not.toBe(nullProto.c)
+  })
+
+  it('Object.prototype の継承 setter や non-writable プロパティを無視して own data property を作る', () => {
+    const setterKey = '__chronofork_cloneData_test_setter__'
+    const readonlyKey = '__chronofork_cloneData_test_readonly__'
+    let setterCalls = 0
+    try {
+      Object.defineProperty(Object.prototype, setterKey, {
+        set() {
+          setterCalls++
+        },
+        configurable: true,
+      })
+      Object.defineProperty(Object.prototype, readonlyKey, {
+        value: 'inherited-readonly',
+        writable: false,
+        configurable: true,
+      })
+
+      const setterPayload = { v: 1 }
+      const readonlyPayload = { v: 2 }
+      const src = Object.fromEntries([
+        [setterKey, setterPayload],
+        [readonlyKey, readonlyPayload],
+        ['skipped', undefined],
+      ])
+      expect(setterCalls).toBe(0)
+
+      const cloned = cloneData(src)
+      expect(setterCalls).toBe(0)
+      expect(Object.keys(cloned)).toEqual([setterKey, readonlyKey])
+
+      const setterDesc = Object.getOwnPropertyDescriptor(cloned, setterKey)
+      expect(setterDesc).toEqual({
+        value: { v: 1 },
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      })
+      expect(setterDesc?.value).not.toBe(setterPayload)
+
+      const readonlyDesc = Object.getOwnPropertyDescriptor(cloned, readonlyKey)
+      expect(readonlyDesc).toEqual({
+        value: { v: 2 },
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      })
+      expect(readonlyDesc?.value).not.toBe(readonlyPayload)
+    } finally {
+      Reflect.deleteProperty(Object.prototype, setterKey)
+      Reflect.deleteProperty(Object.prototype, readonlyKey)
+    }
+  })
+
+  it('複製不可の型は TypeError を投げる', () => {
+    expect(() => cloneData(() => 1)).toThrow(TypeError)
+    expect(() => cloneData(Symbol('s'))).toThrow(TypeError)
+    expect(() => cloneData(1n)).toThrow(TypeError)
+    expect(() => cloneData(new Map())).toThrow(TypeError)
+    expect(() => cloneData({ nested: new Date(0) })).toThrow(TypeError)
+  })
+})

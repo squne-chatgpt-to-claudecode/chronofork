@@ -23,9 +23,14 @@ export function cloneData<T>(value: T): T {
   if (Array.isArray(value)) return value.map((v) => cloneData(v)) as T
   const proto = Object.getPrototypeOf(value)
   if (proto !== Object.prototype && proto !== null) throw new TypeError('plain object ではない値は複製できません')
-  return Object.fromEntries(
-    Object.entries(value as Record<string, unknown>)
-      .filter(([, v]) => v !== undefined)
-      .map(([k, v]) => [k, cloneData(v)]),
-  ) as T
+  const entries = Object.entries(value as Record<string, unknown>)
+  let writeIndex = 0
+  for (const entry of entries) {
+    const entryValue = entry[1]
+    if (entryValue === undefined) continue
+    entry[1] = cloneData(entryValue)
+    entries[writeIndex++] = entry
+  }
+  if (writeIndex !== entries.length) entries.length = writeIndex
+  return Object.fromEntries(entries) as T
 }
